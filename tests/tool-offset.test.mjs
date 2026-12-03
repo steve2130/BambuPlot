@@ -1,4 +1,4 @@
-// Deterministic unit tests for BambuPlot's tool-offset (pen XY offset) support.
+// Deterministic unit tests for BambuPlot's tool offsets and path cropping.
 //
 //   Run with:  node tests/tool-offset.test.mjs
 //
@@ -55,8 +55,11 @@ function extractFunction(name){
 
 const FUNCS = [
   'toMachine', 'penReachRect', 'readToolOffset', 'validateNozzleReach',
-  'makeItemTransformer', 'isFinitePt', 'pvMachineToCanvasMm',
-  'generateGCode', 'fmt', 'clamp', 'dist',
+  'makeItemTransformer', 'transformLocalMm', 'itemCenter', 'isFinitePt', 'pvMachineToCanvasMm',
+  'generateGCode', 'formatEstimateDuration', 'fmt', 'clamp', 'dist',
+  'isImportedImageItem', 'getImageCropRange', 'imageCropLocalBounds',
+  'cropPathToRect', 'imageCropHandles', 'updateImageCropRect',
+  'getImageCropEntries', 'getCroppedPathEntries', 'getDisplayedPaths', 'getGenerationPaths',
 ].map(extractFunction).join('\n');
 
 const NOZZLE_TOL_DECL = (html.match(/const NOZZLE_TOL = [^;]+;/) || [])[0];
@@ -71,14 +74,21 @@ function makeApi(bedW, bedH, items = []){
     ${PEN_DECL}
     ${NOZZLE_TOL_DECL}
     let bedW = env.bedW, bedH = env.bedH, items = env.items;
+    let selectedId = null;
     const printer = {name: 'TestPrinter'};
     ${FUNCS}
     return {
       pen,
       setItems(list){ items = list; },
+      setSelected(id){ selectedId = id; },
       generateGCode,
+      formatEstimateDuration,
       toMachine, penReachRect, readToolOffset, validateNozzleReach,
       makeItemTransformer, isFinitePt, pvMachineToCanvasMm,
+      transformLocalMm,
+      getImageCropRange, getDisplayedPaths, getGenerationPaths,
+      imageCropLocalBounds, cropPathToRect, imageCropHandles,
+      updateImageCropRect, getImageCropEntries, getCroppedPathEntries,
     };
   `);
   return factory({bedW, bedH, items});
@@ -124,6 +134,26 @@ section('profile persistence: defaults and field names');
   const exported = JSON.stringify({bambuplotProfile: true, pen: {...api.pen}});
   ok(exported.includes('"toolOffsetX"'), 'exported profile JSON contains toolOffsetX');
   ok(exported.includes('"toolOffsetY"'), 'exported profile JSON contains toolOffsetY');
+}
+
+section('local-mm transform for text and crop handles');
+{
+  const api=makeApi(256,256);
+  const nonUniformItem={
+    unitW:40,unitH:25,width:80,height:25,x:10,y:20,rotation:0,
+  };
+  const topRight=api.transformLocalMm(nonUniformItem,{x:80,y:0});
+  near(topRight.x,90,'local-mm top-right X does not scale twice');
+  near(topRight.y,20,'local-mm top-right Y remains at item top');
+  const rotated=api.transformLocalMm({...nonUniformItem,rotation:90},{x:80,y:0});
+  near(rotated.x,62.5,'rotated local-mm corner X is rotated about item center');
+  near(rotated.y,62.5,'rotated local-mm corner Y is rotated about item center');
+  const selectedHandles=/const corners = \[[\s\S]*?\]\.map\(c=>transformLocalMm\(sel,c\)\)/.test(html);
+  ok(selectedHandles,'selection resize handles use unscaled local millimeters');
+  ok(/const selectedItem=items\.find\(item=>item\.id===selectedId&&item\.visible\);[\s\S]*?if\(toolMode==='resize'&&selectedItem\)[\s\S]*?const hit=items\.slice\(\)\.reverse\(\)\.find/.test(html),
+    'resize handles are hit-tested before the item-body selection test');
+  ok(/transformLocalMm\(item,\{x:handle\.x,y:handle\.y\}\)/.test(html),
+    'crop handles use the same local-millimeter transform');
 }
 
 section('profile persistence: readToolOffset (load path)');
@@ -368,6 +398,42 @@ section('defensive generation path: fails rather than dropping unsafe points');
   ok(!g3.text.includes('X256.005'), 'unsnapped out-of-limit coordinate never reaches the file');
 }
 
+section('total time estimate includes all moves, dwells, and motion factor');
+{
+  const api=makeApi(256,256);
+  api.setItems([item('Shape: time',0,0,[{x:1,y:1},{x:4,y:5}])]);
+  api.pen.settleMs=0;
+  api.pen.motionTimeFactor=100;
+  const base=api.generateGCode();
+  ok(base.motionSeconds>0,'estimate includes XY travel, pen drawing, and Z moves');
+  eq(base.dwellSeconds,0,'zero settle and home dwell settings add no pause time');
+  near(base.estimateSeconds,base.motionSeconds,'100% motion factor uses nominal programmed-feed time');
+  ok(base.estimateSeconds>base.totalLen/api.pen.drawFeed*60,
+    'total estimate includes more than pen-down drawing time');
+
+  api.pen.motionTimeFactor=200;
+  const doubledMotion=api.generateGCode();
+  near(doubledMotion.adjustedMotionSeconds,base.motionSeconds*2,
+    'motion factor scales XY and Z time without scaling dwell');
+
+  api.pen.motionTimeFactor=100;
+  api.pen.settleMs=1000;
+  const settled=api.generateGCode();
+  near(settled.dwellSeconds,3,'single stroke includes initial, pen-down, and pen-up settle dwells');
+  near(settled.estimateSeconds-base.estimateSeconds,3,
+    'settle dwell time is added exactly rather than multiplied by motion factor');
+
+  api.pen.settleMs=0;
+  api.pen.homePause=true;
+  api.pen.homePauseSec=30;
+  near(api.generateGCode().dwellSeconds,30,'enabled homing pause is included in the estimate');
+  api.pen.home=false;
+  near(api.generateGCode().dwellSeconds,0,'homing pause is excluded when homing is disabled');
+  eq(api.formatEstimateDuration(3661),'1h 1m','long estimates show hours and minutes');
+  eq(api.formatEstimateDuration(125),'3 min','minute estimates round up');
+  eq(api.formatEstimateDuration(Infinity),'unavailable','invalid feed rates do not produce a fake time');
+}
+
 section('canvas/machine round trip (preview matches G-code)');
 {
   for(const [ox, oy] of [[0, 0], [-45, 0], [30, 0], [0, -20], [0, 20], [-45, 10], [12.5, -7.25]]){
@@ -394,6 +460,159 @@ section('generation wiring (static checks)');
   ok(!html.includes('unsafeCount'), 'silent skip counter is gone from generation');
   ok(/throw new Error\(`nozzle coordinate out of range/.test(html), 'defensive generation path throws instead of dropping');
   ok(html.includes('pen: {...pen}'), 'profile export serializes the pen object (incl. tool offsets)');
+  ok(html.includes('id="transformControls"'), 'Layers panel exposes item transform controls');
+  ok(html.includes('id="transformAnchorGrid"'), 'a 3x3 move/resize anchor grid is present');
+  ok(html.includes('id="transformMoveX"') && html.includes('id="transformMoveY"'), 'absolute X/Y anchor position fields are present');
+  ok(html.includes('id="transformWidth"') && html.includes('id="transformHeight"'), 'exact local width/height fields are present');
+  ok(html.includes('id="transformRatio"'), 'percentage scale field is present');
+  ok(html.includes('id="transformKeepAspect"'), 'aspect-ratio preservation control is present');
+  ok(/scheduleTransformRegeneration\(item\)/.test(html), 'live resizing regenerates raster pen paths');
+  ok(/syncTransformControls\(false,'transformMoveX'\)/.test(html), 'X coordinate typing is not overwritten on input');
+  ok(/syncTransformControls\(false,'transformMoveY'\)/.test(html), 'Y coordinate typing is not overwritten on input');
+  ok(/syncTransformControls\(false,'transformWidth'\)/.test(html), 'width typing is not overwritten on input');
+  ok(/syncTransformControls\(false,'transformHeight'\)/.test(html), 'height typing is not overwritten on input');
+  ok(/syncTransformControls\(false,'transformRatio'\)/.test(html), 'scale percentage typing is not overwritten on input');
+  ok(html.includes('id="imageCropEnabled"'), 'image stroke cropping can be enabled');
+  ok(html.includes('id="imageCropStart"') && html.includes('id="imageCropEnd"'), 'image crop start and finish stroke inputs are present');
+  ok(html.includes('id="canvasTools"') && !/data-tool="select"/.test(html) && /data-tool="move"/.test(html) &&
+    /data-tool="resize"/.test(html) && /data-tool="crop"/.test(html), 'unified select/move, resize, and crop tools are available');
+  ok(/grid-template-columns:330px minmax\(0,1fr\) 300px/.test(html) &&
+    /main\.canvas-tools-visible\{grid-template-columns:330px 54px minmax\(0,1fr\) 300px;\}/.test(html),
+    'the canvas toolbar column is only reserved while the toolbar is visible');
+  ok(/classList\.toggle\('canvas-tools-visible',!!item\)/.test(html), 'layout grid tracks toolbar visibility');
+  ok(html.includes('id="applyCropBtn"') && html.includes('id="cancelCropBtn"'), 'crop edit has explicit Apply and Cancel actions');
+  ok(/button\.addEventListener\('click',\(\)=>setCanvasTool\(button\.dataset\.tool\)\)/.test(html), 'canvas toolbar buttons are wired to their tool modes');
+  ok(/applyCropBtn'\)\.addEventListener\('click',\(\)=>finishCropEdit\(true\)\)/.test(html), 'Apply commits the crop edit');
+  ok(/cancelCropBtn'\)\.addEventListener\('click',\(\)=>finishCropEdit\(false\)\)/.test(html), 'Cancel restores the pre-edit crop');
+  ok(/return dist\(local,\{x:handle\.x,y:handle\.y\}\)\*pxPerMm<7/.test(html), 'crop handles use a practical pointer hit radius');
+  ok(/cropInteriorMargin>5/.test(html), 'the crop interior remains draggable near resize handles');
+  ok(html.includes("Crop the selected item's pen paths"), 'crop control supports any selected item');
+  ok(/ctx\.globalAlpha=0\.3/.test(html), 'excluded original paths are dimmed during crop editing');
+  ok(!html.includes('imageRectCropEnabled') && !html.includes('imageCropReset') && !html.includes('imageCropNumbers'),
+    'removed crop controls have no stale references');
+  ok(/if\(cropEdit\)\{\s*toast\('Apply or cancel the current crop before generating G-code\.'\)/.test(html),
+    'G-code generation is blocked during an uncommitted crop edit');
+  ok(/if\(cropEdit\)\{\s*toast\('Apply or cancel the current crop before clearing the board\.'\)/.test(html),
+    'clearing the board is blocked during an uncommitted crop edit');
+  ok(/toolMode='move';\s*syncImageCropControls\(\);\s*syncCanvasTools\(\);/.test(html),
+    'freehand mode changes refresh and reset canvas tool availability');
+  ok(/if\(!hit\)\{\s*selectedId=null;\s*toolMode='move';/.test(html),
+    'clicking empty canvas clears selection and returns to the unified select/move tool');
+  ok(/if\(toolMode==='move'\)\{\s*dragMode='move';/.test(html),
+    'the unified select/move tool starts moving only through a pointer drag');
+  ok(/for\(const seg of getGenerationPaths\(item\)\)/.test(html), 'reach validation and point counting use generated crop paths');
+}
+
+section('image stroke crop: inclusive preview-order ranges');
+{
+  const api=makeApi(256,256);
+  const paths=[
+    [{x:1,y:1},{x:2,y:2}],
+    [{x:3,y:3},{x:4,y:4}],
+    [{x:5,y:5},{x:6,y:6}],
+    [{x:7,y:7},{x:8,y:8}],
+  ];
+  const image={
+    id:'img-1',type:'image',label:'Image: test',paths,cropEnabled:true,cropStart:2,cropEnd:3,
+    unitW:10,unitH:10,x:0,y:0,width:10,height:10,rotation:0,visible:true,
+  };
+  api.setItems([image]);
+  api.setSelected('img-1');
+  eq(api.getImageCropRange(image).valid,true,'valid inclusive image stroke range is accepted');
+  eq(api.getDisplayedPaths(image).length,2,'inclusive range contains both selected strokes');
+  eq(api.getDisplayedPaths(image)[0],paths[1],'range starts at the selected stroke');
+  eq(api.getDisplayedPaths(image)[1],paths[2],'range ends at the selected stroke');
+  eq(api.getGenerationPaths(image).length,2,'generation uses the same cropped strokes as preview');
+  api.setSelected('another-item');
+  eq(api.getDisplayedPaths(image).length,2,'enabled stroke crop remains applied when another item is selected');
+  api.setSelected('img-1');
+  image.cropEnd=5;
+  eq(api.getImageCropRange(image).valid,false,'range beyond path count is rejected');
+  eq(api.getDisplayedPaths(image).length,0,'invalid active range cannot display a misleading full path');
+
+  const shape=item('Shape: Square',95,95,[{x:5,y:5},{x:6,y:5}]);
+  image.cropEnd=3;
+  api.setItems([image,shape]);
+  api.setSelected('img-1');
+  const result=api.generateGCode();
+  eq(result.strokeCount,3,'G-code contains selected image strokes plus unchanged other-item stroke');
+  ok(result.text.includes('; Cropped image strokes 2-3 of 4'), 'G-code records the inclusive image stroke range');
+  ok(result.text.includes('; --- Shape: Square ---'), 'other visible items remain in the cropped job');
+}
+
+section('image visual crop: rotated-local clipping and range intersection');
+{
+  const api=makeApi(256,256);
+  const image={
+    id:'crop-geometry',type:'image',label:'Image: geometry',
+    paths:[
+      [{x:0,y:5},{x:10,y:5}],
+      [{x:5,y:0},{x:5,y:10}],
+      [{x:9,y:0},{x:9,y:10}],
+    ],
+    unitW:10,unitH:10,x:0,y:0,width:10,height:10,rotation:0,visible:true,
+    cropEnabled:false,cropRectEnabled:true,cropRect:{x0:.25,y0:.25,x1:.75,y1:.75},
+  };
+  api.setItems([image]);
+  api.setSelected(image.id);
+  const paths=api.getDisplayedPaths(image);
+  eq(paths.length,2,'visual crop keeps intersecting paths and drops paths outside');
+  near(paths[0][0].x,2.5,'horizontal stroke clips at crop left');
+  near(paths[0][paths[0].length-1].x,7.5,'horizontal stroke clips at crop right');
+  near(paths[1][0].y,2.5,'vertical stroke clips at crop top');
+  near(paths[1][paths[1].length-1].y,7.5,'vertical stroke clips at crop bottom');
+
+  image.cropEnabled=true;
+  image.cropStart=2;
+  image.cropEnd=3;
+  const intersected=api.getDisplayedPaths(image);
+  eq(intersected.length,1,'manual stroke range intersects with visual crop');
+  near(intersected[0][0].y,2.5,'intersected range starts at clipped stroke boundary');
+  near(intersected[0][1].y,7.5,'intersected range ends at clipped stroke boundary');
+
+  api.setSelected('different-item');
+  eq(api.getDisplayedPaths(image).length,1,'visual and manual crop settings persist when the image is not selected');
+  eq(api.imageCropHandles(image).length,8,'crop frame exposes eight drag handles');
+  api.setSelected(image.id);
+  image.cropEnabled=false;
+  const generated=api.generateGCode();
+  eq(generated.strokeCount,2,'G-code generates only paths clipped by the visual crop');
+  ok(generated.text.includes('; Visual crop (image-local mm): X2.500-7.500 Y2.500-7.500'),
+    'G-code records visual crop bounds');
+  ok(generated.text.includes('X2.500'), 'G-code stroke starts at the clipped crop boundary');
+}
+
+section('visual crop applies to text and shapes');
+{
+  const api=makeApi(256,256);
+  const shape={
+    id:'shape-crop',type:'shape',label:'Shape: crop test',
+    paths:[[{x:0,y:5},{x:10,y:5}],[{x:5,y:0},{x:5,y:10}]],
+    unitW:10,unitH:10,x:20,y:30,width:10,height:10,rotation:0,visible:true,
+    cropRectEnabled:true,cropRect:{x0:.25,y0:.25,x1:.75,y1:.75},
+  };
+  const text={
+    id:'text-crop',type:'text',label:'Text: crop test',
+    paths:[[{x:0,y:5},{x:10,y:5}]],
+    unitW:10,unitH:10,x:40,y:30,width:10,height:10,rotation:0,visible:true,
+    cropRectEnabled:true,cropRect:{x0:.4,y0:0,x1:.8,y1:1},
+  };
+  api.setItems([shape,text]);
+  const shapePaths=api.getGenerationPaths(shape);
+  eq(shapePaths.length,2,'shape paths are clipped to the visual crop');
+  near(shapePaths[0][0].x,2.5,'shape path starts at crop boundary');
+  near(shapePaths[0][1].x,7.5,'shape path ends at crop boundary');
+  near(shapePaths[1][0].y,2.5,'vertical shape path starts at crop boundary');
+  near(shapePaths[1][1].y,7.5,'vertical shape path ends at crop boundary');
+  const textPaths=api.getDisplayedPaths(text);
+  eq(textPaths.length,1,'text paths are clipped to the visual crop');
+  near(textPaths[0][0].x,4,'text path starts at crop boundary');
+  near(textPaths[0][1].x,8,'text path ends at crop boundary');
+  const generated=api.generateGCode();
+  eq(generated.strokeCount,3,'G-code generates clipped paths for both shape and text');
+  ok(generated.text.includes('; Visual crop (item-local mm): X2.500-7.500 Y2.500-7.500'),
+    'G-code records generic item crop bounds');
+  ok(generated.text.includes('; --- Text: crop test ---'),'cropped text remains in generated G-code');
 }
 
 /* ---------- result ---------- */

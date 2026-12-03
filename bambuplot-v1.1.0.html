@@ -95,10 +95,11 @@ select:focus, input:focus, textarea:focus, button:focus-visible{
 /* ---------- MAIN LAYOUT ---------- */
 main{
   display:grid;
-  grid-template-columns:330px 1fr 300px;
+  grid-template-columns:330px minmax(0,1fr) 300px;
   min-height:0;
   overflow:hidden;
 }
+main.canvas-tools-visible{grid-template-columns:330px 54px minmax(0,1fr) 300px;}
 aside{
   background:var(--panel);
   overflow-y:auto;
@@ -106,6 +107,29 @@ aside{
 }
 #tools{border-right:1px solid var(--border);}
 #gcodePanel{border-left:1px solid var(--border);display:flex;flex-direction:column;}
+#canvasTools{
+  display:none;
+  flex-direction:column;
+  align-items:center;
+  gap:7px;
+  padding:12px 5px;
+  border-right:1px solid var(--border);
+  background:var(--panel);
+}
+#canvasTools.visible{display:flex;}
+.canvas-tool-btn{
+  width:42px;min-height:42px;padding:4px 2px;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;
+  background:var(--panel-2);border:1px solid var(--border);border-radius:7px;
+  color:var(--text-muted);cursor:pointer;font:inherit;font-size:9px;
+}
+.canvas-tool-btn .tool-icon{font-size:16px;line-height:1;}
+.canvas-tool-btn:hover{border-color:var(--accent);color:var(--text);}
+.canvas-tool-btn.active{background:var(--accent-soft);border-color:var(--accent);color:var(--text);}
+.canvas-tool-btn:disabled{opacity:.35;cursor:not-allowed;}
+#cropActions{display:none;flex-direction:column;gap:6px;width:100%;margin-top:5px;}
+#cropActions.visible{display:flex;}
+#cropActions .btn{padding:6px 2px;font-size:10px;}
 
 .tabs{display:flex;border-bottom:1px solid var(--border);}
 .tab-btn{
@@ -287,6 +311,29 @@ input[type=range]{accent-color:var(--accent);}
 }
 .layer-item button:hover{color:var(--accent);}
 .empty-hint{color:var(--text-muted);font-size:12px;padding:14px;text-align:center;}
+.transform-controls{
+  margin-top:10px;
+  padding:10px;
+  border:1px solid var(--border);
+  border-radius:8px;
+  background:var(--panel);
+  display:flex;
+  flex-direction:column;
+  gap:10px;
+}
+.transform-controls.disabled{opacity:.48;pointer-events:none;}
+.anchor-grid{display:grid;grid-template-columns:repeat(3,28px);gap:4px;}
+.anchor-grid button{
+  width:28px;height:28px;padding:0;
+  border:1px solid var(--border);border-radius:5px;
+  background:var(--panel-2);color:var(--text-muted);
+  cursor:pointer;
+}
+.anchor-grid button.active{background:var(--accent);border-color:var(--accent);color:#1a0d05;}
+.transform-controls input[type=number]{width:100%;}
+#bedCanvas[data-tool="move"]{cursor:grab;}
+#bedCanvas[data-tool="resize"]{cursor:default;}
+#bedCanvas[data-tool="crop"]{cursor:crosshair;}
 
 /* ---------- GCODE PANEL ---------- */
 #gcodePanel .panel-head{
@@ -467,10 +514,14 @@ footer a:hover{text-decoration:underline;}
 ::-webkit-scrollbar-thumb{background:var(--border);border-radius:6px;}
 
 @media (max-width: 900px){
-  main{grid-template-columns:1fr;grid-template-rows:auto 1fr auto;}
+  main{grid-template-columns:1fr;grid-template-rows:auto auto minmax(220px,1fr) auto;}
+  main.canvas-tools-visible{grid-template-columns:1fr;}
   #tools{order:1;border-right:none;border-bottom:1px solid var(--border);max-height:38vh;}
-  #stage{order:2;}
-  #gcodePanel{order:3;border-left:none;border-top:1px solid var(--border);max-height:34vh;}
+  #canvasTools{order:2;flex-direction:row;justify-content:center;border-right:none;border-bottom:1px solid var(--border);padding:5px;}
+  #cropActions{flex-direction:row;width:auto;margin:0 0 0 6px;}
+  #cropActions .btn{padding:6px 9px;}
+  #stage{order:3;}
+  #gcodePanel{order:4;border-left:none;border-top:1px solid var(--border);max-height:34vh;}
 }
 </style>
 </head>
@@ -705,6 +756,45 @@ footer a:hover{text-decoration:underline;}
           <button class="btn btn-sm" id="clearAllBtn">Clear board</button>
         </div>
         <div id="layerList"></div>
+        <div id="transformControls" class="transform-controls disabled">
+          <div class="field">
+            <label>Move anchor</label>
+            <div class="anchor-grid" id="transformAnchorGrid" aria-label="Item anchor">
+              <button type="button" data-anchor="tl" title="Top left"></button>
+              <button type="button" data-anchor="tc" title="Top center"></button>
+              <button type="button" data-anchor="tr" title="Top right"></button>
+              <button type="button" data-anchor="ml" title="Middle left"></button>
+              <button type="button" data-anchor="mc" title="Center" class="active"></button>
+              <button type="button" data-anchor="mr" title="Middle right"></button>
+              <button type="button" data-anchor="bl" title="Bottom left"></button>
+              <button type="button" data-anchor="bc" title="Bottom center"></button>
+              <button type="button" data-anchor="br" title="Bottom right"></button>
+            </div>
+          </div>
+          <div class="row">
+            <div class="field"><label>Anchor X (mm)</label><input type="number" id="transformMoveX" step="0.1" value="0"></div>
+            <div class="field"><label>Anchor Y (mm)</label><input type="number" id="transformMoveY" step="0.1" value="0"></div>
+          </div>
+          <div class="row">
+            <div class="field"><label>Width (mm)</label><input type="number" id="transformWidth" min="0.1" step="0.1"></div>
+            <div class="field"><label>Height (mm)</label><input type="number" id="transformHeight" min="0.1" step="0.1"></div>
+          </div>
+          <div class="field"><label>Scale (%)</label><input type="number" id="transformRatio" min="1" max="10000" step="1" value="100"></div>
+          <label class="checkbox-row"><input type="checkbox" id="transformKeepAspect" checked> Preserve aspect ratio</label>
+          <p class="help-note">Absolute X/Y refers to the bed origin (0,0). Choose an anchor, enter its position, or resize live. Changes are not clamped; the existing G-code validator will block unsafe output.</p>
+        </div>
+        <div id="imageCropControls" class="transform-controls disabled">
+          <div class="field">
+            <label>Fine-tune crop by stroke range</label>
+            <label class="checkbox-row"><input type="checkbox" id="imageCropEnabled" disabled> Limit by stroke number</label>
+          </div>
+          <div class="row">
+            <div class="field"><label>Start stroke</label><input type="number" id="imageCropStart" min="1" step="1" value="1" disabled></div>
+            <div class="field"><label>Finish stroke</label><input type="number" id="imageCropEnd" min="1" step="1" value="1" disabled></div>
+          </div>
+          <div id="imageCropCount" class="help-note">Select an imported image to choose stroke numbers.</div>
+          <p class="help-note">Use the Crop tool beside the bed preview to choose an area. Stroke numbers can further narrow the crop. Other visible items remain in the job.</p>
+        </div>
       </div>
 
       <!-- PEN / SETTINGS -->
@@ -718,6 +808,11 @@ footer a:hover{text-decoration:underline;}
           <div class="field"><label>Travel feed (mm/min)</label><input type="number" id="travelFeed" step="100" value="6000"></div>
         </div>
         <div class="field"><label>Z move feed (mm/min)</label><input type="number" id="zFeed" step="50" value="600"></div>
+        <div class="field">
+          <label>Motion time factor (%)</label>
+          <input type="number" id="motionTimeFactor" min="1" step="5" value="150">
+        </div>
+        <p class="help-note">Applied to estimated XY and Z movement time to account for acceleration and short moves. Starts at a conservative 150%; tune it by comparing the estimate with a completed plot. Set to 100% for programmed-feedrate timing. The estimate includes settle dwells and the optional pen-attach pause, assumes XY starts at the bed origin, and excludes the printer's variable homing time.</p>
         <div class="field">
           <label>Pen settle time after Z move (ms)</label>
           <input type="number" id="settleMs" step="20" min="0" value="120">
@@ -756,10 +851,26 @@ footer a:hover{text-decoration:underline;}
       </div>
     </aside>
 
+    <nav id="canvasTools" aria-label="Canvas tools">
+      <button type="button" class="canvas-tool-btn" data-tool="move" title="Select or drag to move" aria-label="Select or move">
+        <span class="tool-icon">✥</span><span>Select / Move</span>
+      </button>
+      <button type="button" class="canvas-tool-btn" data-tool="resize" title="Resize / rotate" aria-label="Resize">
+        <span class="tool-icon">⤢</span><span>Resize</span>
+      </button>
+      <button type="button" class="canvas-tool-btn" data-tool="crop" title="Crop pen paths" aria-label="Crop">
+        <span class="tool-icon">▧</span><span>Crop</span>
+      </button>
+      <div id="cropActions">
+        <button type="button" class="btn btn-primary" id="applyCropBtn">Apply</button>
+        <button type="button" class="btn" id="cancelCropBtn">Cancel</button>
+      </div>
+    </nav>
+
     <section id="stage">
       <canvas id="bedCanvas"></canvas>
       <div id="statsBar"></div>
-      <div id="stageHint">drag to move · corner to resize · top handle to rotate · top edge = back (max Y)</div>
+      <div id="stageHint">Select an item; choose Move, Resize, or Crop from the toolbar beside the bed.</div>
     </section>
 
     <aside id="gcodePanel">
@@ -1148,6 +1259,8 @@ let printer = {...PRINTERS[1]};
 let bedW = printer.w, bedH = printer.h;
 let items = [];
 let selectedId = null;
+let toolMode = 'move';
+let cropEdit = null;
 let selectedFont = FONTS[0];
 let selectedShape = 'rect';
 let uploadedImg = null;
@@ -1158,6 +1271,10 @@ let nextId = 1;
 let customGlyphs = {};        // { 'A': {w, strokes:[[{x,y},...],...]}, ... }
 let hwActiveCharset = 'upper';
 let hwActiveChar = 'A';
+let transformAnchor = 'mc';
+let transformBaseId = null;
+let transformBaseW = 1;
+let transformBaseH = 1;
 let hwActiveVariant = 0;     // which of up to 5 drawn versions of the current letter is being edited
 let hwCurrentStrokes = [];    // strokes being drawn right now in the editor
 let hwDrawing = false;
@@ -1166,7 +1283,7 @@ const HW_MAX_VARIANTS = 5;
 const pen = {
   zDraw:0.5, zLift:8, drawFeed:1500, travelFeed:6000, zFeed:600,
   toolOffsetX:0, toolOffsetY:0, home:true, homePause:false, homePauseSec:30, motorsOff:false, mirrorX:false, mirrorY:false,
-  settleMs:120, useArcs:false,
+  settleMs:120, motionTimeFactor:150, useArcs:false,
 };
 
 /* ================= UTILS ================= */
@@ -2392,26 +2509,29 @@ function regenerateRasterItem(item){
   item.paths = result.paths;
   item.unitW = result.unitW;
   item.unitH = result.unitH;
+  if(isImportedImageItem(item)){
+    const last=item.paths.length;
+    if(Number.isInteger(item.cropStart)) item.cropStart=clamp(item.cropStart,1,last);
+    if(Number.isInteger(item.cropEnd)) item.cropEnd=clamp(item.cropEnd,1,last);
+    if(Number.isInteger(item.cropStart)&&Number.isInteger(item.cropEnd)&&item.cropEnd<item.cropStart){
+      item.cropStart=item.cropEnd;
+    }
+    syncImageCropControls();
+  }
 }
 
 /* ================= ITEM TRANSFORM ================= */
 function itemCenter(item){ return {x:item.x+item.width/2, y:item.y+item.height/2}; }
-function transformPoint(item, p){
-  const sx = item.width/item.unitW, sy = item.height/item.unitH;
-  const lx = p.x*sx, ly = p.y*sy;
-  const c = itemCenter(item);
-  const dx = lx-item.width/2, dy = ly-item.height/2;
-  const rad = item.rotation*Math.PI/180;
-  const rx = dx*Math.cos(rad)-dy*Math.sin(rad);
-  const ry = dx*Math.sin(rad)+dy*Math.cos(rad);
-  return {x:c.x+rx, y:c.y+ry};
+function transformLocalMm(item,p){
+  const c=itemCenter(item);
+  const dx=p.x-item.width/2,dy=p.y-item.height/2;
+  const rad=item.rotation*Math.PI/180;
+  return {
+    x:c.x+dx*Math.cos(rad)-dy*Math.sin(rad),
+    y:c.y+dx*Math.sin(rad)+dy*Math.cos(rad),
+  };
 }
-// Same math as transformPoint, but the rotation sin/cos and center are
-// computed ONCE per item instead of once per POINT. For a dense hatch-fill
-// item this can be tens of thousands of points, so re-deriving cos/sin for
-// every single one (as transformPoint does) is the main reason large designs
-// could feel sluggish or lock up the tab — this returns a small function
-// that reuses the precomputed values.
+// Maps source path points into bed millimeters, reusing per-item transform values.
 function makeItemTransformer(item){
   const sx = item.width/(item.unitW||1e-6), sy = item.height/(item.unitH||1e-6);
   const cx = item.x+item.width/2, cy = item.y+item.height/2;
@@ -2438,9 +2558,416 @@ function hitTest(item, wp){
   return lp.x>=0 && lp.x<=item.width && lp.y>=0 && lp.y<=item.height;
 }
 
+function transformAnchorFractions(){
+  if(transformAnchor==='tl') return {x:0,y:0};
+  if(transformAnchor==='tc') return {x:.5,y:0};
+  if(transformAnchor==='tr') return {x:1,y:0};
+  if(transformAnchor==='ml') return {x:0,y:.5};
+  if(transformAnchor==='mc') return {x:.5,y:.5};
+  if(transformAnchor==='mr') return {x:1,y:.5};
+  if(transformAnchor==='bl') return {x:0,y:1};
+  if(transformAnchor==='bc') return {x:.5,y:1};
+  return {x:1,y:1};
+}
+
+function selectedItemAnchor(item){
+  const f=transformAnchorFractions();
+  const c=itemCenter(item);
+  const dx=item.width*(f.x-.5), dy=item.height*(f.y-.5);
+  const rad=item.rotation*Math.PI/180;
+  return {
+    x:c.x+dx*Math.cos(rad)-dy*Math.sin(rad),
+    y:c.y+dx*Math.sin(rad)+dy*Math.cos(rad)
+  };
+}
+
+function moveItemAtAnchor(item, targetX, targetY){
+  if(!Number.isFinite(targetX)||!Number.isFinite(targetY)) return;
+  const oldAnchor=selectedItemAnchor(item);
+  item.x += targetX-oldAnchor.x;
+  item.y += targetY-oldAnchor.y;
+}
+
+function resizeItemAtAnchor(item, newWidth, newHeight){
+  if(!Number.isFinite(newWidth)||!Number.isFinite(newHeight)||newWidth<=0||newHeight<=0) return;
+  const oldAnchor=selectedItemAnchor(item);
+  item.width=newWidth;
+  item.height=newHeight;
+  const newAnchor=selectedItemAnchor(item);
+  item.x -= newAnchor.x-oldAnchor.x;
+  item.y -= newAnchor.y-oldAnchor.y;
+}
+
+let transformRegenTimer=null;
+function scheduleTransformRegeneration(item){
+  if(transformRegenTimer) clearTimeout(transformRegenTimer);
+  transformRegenTimer=setTimeout(()=>{
+    transformRegenTimer=null;
+    if(!item||!item.recipe) return;
+    try{
+      regenerateRasterItem(item);
+      draw();
+    }catch(err){
+      console.error('Live transform regeneration failed',err);
+      toast('Could not regenerate the resized paths.');
+    }
+  },120);
+}
+
+function syncTransformControls(forceBase=false, editingId=null){
+  const item=items.find(i=>i.id===selectedId);
+  const controls=document.getElementById('transformControls');
+  if(!item){
+    controls.classList.add('disabled');
+    transformBaseId=null;
+    return;
+  }
+  controls.classList.remove('disabled');
+  if(forceBase||transformBaseId!==item.id){
+    transformBaseId=item.id;
+    transformBaseW=Math.max(.1,item.width);
+    transformBaseH=Math.max(.1,item.height);
+  }
+  const anchor=selectedItemAnchor(item);
+  if(editingId!=='transformMoveX') document.getElementById('transformMoveX').value=anchor.x.toFixed(1);
+  if(editingId!=='transformMoveY') document.getElementById('transformMoveY').value=anchor.y.toFixed(1);
+  if(editingId!=='transformWidth') document.getElementById('transformWidth').value=item.width.toFixed(1);
+  if(editingId!=='transformHeight') document.getElementById('transformHeight').value=item.height.toFixed(1);
+  if(editingId!=='transformRatio') document.getElementById('transformRatio').value=Math.round(item.width/transformBaseW*100);
+  document.querySelectorAll('#transformAnchorGrid button').forEach(b=>{
+    b.classList.toggle('active',b.dataset.anchor===transformAnchor);
+  });
+}
+
+function isImportedImageItem(item){
+  return item.type==='image'||item.type==='svg';
+}
+
+function getImageCropRange(item){
+  const enabled=isImportedImageItem(item)&&item.cropEnabled===true;
+  const start=item.cropStart, end=item.cropEnd, count=item.paths.length;
+  const valid=Number.isInteger(start)&&Number.isInteger(end)&&start>=1&&end>=start&&end<=count;
+  return {enabled,start,end,count,valid};
+}
+
+function imageCropLocalBounds(item){
+  const rect=item.cropRect||{x0:0,y0:0,x1:1,y1:1};
+  return {
+    x0:clamp(rect.x0,0,1)*item.width,
+    y0:clamp(rect.y0,0,1)*item.height,
+    x1:clamp(rect.x1,0,1)*item.width,
+    y1:clamp(rect.y1,0,1)*item.height,
+  };
+}
+
+function imageCropHandles(item){
+  const b=imageCropLocalBounds(item);
+  return [
+    {name:'nw',x:b.x0,y:b.y0},{name:'n',x:(b.x0+b.x1)/2,y:b.y0},{name:'ne',x:b.x1,y:b.y0},
+    {name:'e',x:b.x1,y:(b.y0+b.y1)/2},{name:'se',x:b.x1,y:b.y1},{name:'s',x:(b.x0+b.x1)/2,y:b.y1},
+    {name:'sw',x:b.x0,y:b.y1},{name:'w',x:b.x0,y:(b.y0+b.y1)/2},
+  ];
+}
+
+function cropPathToRect(path,item,rect){
+  if(path.length<2) return [];
+  const bounds=imageCropLocalBounds({...item,cropRect:rect});
+  const sx=item.width/item.unitW, sy=item.height/item.unitH;
+  const clipped=[];
+  let current=null;
+  const samePoint=(a,b)=>Math.abs(a.x-b.x)<1e-7&&Math.abs(a.y-b.y)<1e-7;
+  for(let i=1;i<path.length;i++){
+    const a=path[i-1],b=path[i];
+    const x0=a.x*sx,y0=a.y*sy,dx=(b.x-a.x)*sx,dy=(b.y-a.y)*sy;
+    let t0=0,t1=1,visible=true;
+    const edges=[[-dx,x0-bounds.x0],[dx,bounds.x1-x0],[-dy,y0-bounds.y0],[dy,bounds.y1-y0]];
+    for(const [p,q] of edges){
+      if(p===0){if(q<0){visible=false;break;}continue;}
+      const t=q/p;
+      if(p<0){if(t>t1){visible=false;break;}if(t>t0)t0=t;}
+      else{if(t<t0){visible=false;break;}if(t<t1)t1=t;}
+    }
+    if(!visible||t0>t1){current=null;continue;}
+    const start={x:(x0+t0*dx)/sx,y:(y0+t0*dy)/sy};
+    const end={x:(x0+t1*dx)/sx,y:(y0+t1*dy)/sy};
+    if(samePoint(start,end)){current=null;continue;}
+    if(!current||!samePoint(current[current.length-1],start)){
+      current=[start,end];
+      clipped.push(current);
+    }else if(!samePoint(current[current.length-1],end)){
+      current.push(end);
+    }
+    if(t1<1) current=null;
+  }
+  return clipped.filter(segment=>segment.length>=2);
+}
+
+function updateImageCropRect(item,mode,handle,start,current,snapshot){
+  if(mode==='draw'){
+    const minX=Math.min(start.x,current.x),maxX=Math.max(start.x,current.x);
+    const minY=Math.min(start.y,current.y),maxY=Math.max(start.y,current.y);
+    const minSize=Math.min(0.1,item.width/2,item.height/2);
+    const x0=clamp(minX,0,item.width-minSize),y0=clamp(minY,0,item.height-minSize);
+    const x1=clamp(maxX,x0+minSize,item.width),y1=clamp(maxY,y0+minSize,item.height);
+    item.cropRect={x0:x0/item.width,y0:y0/item.height,x1:x1/item.width,y1:y1/item.height};
+    return;
+  }
+  const b={
+    x0:snapshot.x0*item.width,y0:snapshot.y0*item.height,
+    x1:snapshot.x1*item.width,y1:snapshot.y1*item.height,
+  };
+  if(mode==='move'){
+    const w=b.x1-b.x0,h=b.y1-b.y0;
+    const x0=clamp(b.x0+current.x-start.x,0,item.width-w);
+    const y0=clamp(b.y0+current.y-start.y,0,item.height-h);
+    item.cropRect={x0:x0/item.width,y0:y0/item.height,x1:(x0+w)/item.width,y1:(y0+h)/item.height};
+    return;
+  }
+  const minSize=Math.min(0.1,item.width/2,item.height/2);
+  if(handle.includes('w')) b.x0=clamp(current.x,0,b.x1-minSize);
+  if(handle.includes('e')) b.x1=clamp(current.x,b.x0+minSize,item.width);
+  if(handle.includes('n')) b.y0=clamp(current.y,0,b.y1-minSize);
+  if(handle.includes('s')) b.y1=clamp(current.y,b.y0+minSize,item.height);
+  item.cropRect={x0:b.x0/item.width,y0:b.y0/item.height,x1:b.x1/item.width,y1:b.y1/item.height};
+}
+
+function getCroppedPathEntries(item){
+  const isImage=isImportedImageItem(item);
+  const crop=isImage?getImageCropRange(item):{enabled:false,valid:true,start:1,end:item.paths.length};
+  if(crop.enabled&&!crop.valid) return [];
+  const start=crop.enabled?crop.start:1;
+  const end=crop.enabled?crop.end:item.paths.length;
+  const entries=[];
+  for(let i=start-1;i<end;i++){
+    const path=item.paths[i];
+    const segments=item.cropRectEnabled===true
+      ? cropPathToRect(path,item,item.cropRect||{x0:0,y0:0,x1:1,y1:1})
+      : [path];
+    for(const segment of segments) entries.push({path:segment,strokeNumber:i+1});
+  }
+  return entries;
+}
+
+function getImageCropEntries(item){
+  return getCroppedPathEntries(item);
+}
+
+function getDisplayedPaths(item){
+  return getCroppedPathEntries(item).map(entry=>entry.path);
+}
+
+function getGenerationPaths(item){
+  return getDisplayedPaths(item);
+}
+
+function syncImageCropControls(editingId=null){
+  const item=items.find(i=>i.id===selectedId);
+  const panel=document.getElementById('imageCropControls');
+  const isImage=!!item&&isImportedImageItem(item);
+  panel.classList.toggle('disabled',!isImage);
+  const toggle=document.getElementById('imageCropEnabled');
+  const startInput=document.getElementById('imageCropStart');
+  const endInput=document.getElementById('imageCropEnd');
+  toggle.disabled=!isImage;
+  if(!isImage){
+    startInput.disabled=true;
+    endInput.disabled=true;
+    document.getElementById('imageCropCount').textContent='Select an imported image to choose stroke numbers.';
+    return;
+  }
+  if(typeof item.cropStart==='undefined') item.cropStart=1;
+  if(typeof item.cropEnd==='undefined') item.cropEnd=item.paths.length;
+  if(!item.cropRect) item.cropRect={x0:0,y0:0,x1:1,y1:1};
+  toggle.checked=item.cropEnabled===true;
+  startInput.disabled=!item.cropEnabled;
+  endInput.disabled=!item.cropEnabled;
+  startInput.max=String(item.paths.length);
+  endInput.max=String(item.paths.length);
+  if(editingId!=='imageCropStart') startInput.value=String(item.cropStart);
+  if(editingId!=='imageCropEnd') endInput.value=String(item.cropEnd);
+  const crop=getImageCropRange(item);
+  const displayedCount=getDisplayedPaths(item).length;
+  document.getElementById('imageCropCount').textContent=
+    (crop.enabled&&!crop.valid
+      ? `Enter a valid inclusive range from 1 to ${crop.count}.`
+      : `${crop.count.toLocaleString()} original stroke(s); ${displayedCount.toLocaleString()} path segment(s) remain.`)+
+        (crop.enabled?` Stroke range: ${crop.start}–${crop.end}.`:'');
+}
+
+function activeImageCropIssue(){
+  for(const item of items){
+    if(!item.visible||!isImportedImageItem(item)||item.cropEnabled!==true) continue;
+    const crop=getImageCropRange(item);
+    if(crop.enabled&&!crop.valid) return `${item.label}: choose a valid stroke range from 1 to ${crop.count}.`;
+  }
+  return null;
+}
+
+function drawImageCropOverlay(ctx,item){
+  if(item.id!==selectedId||!cropEdit||cropEdit.itemId!==item.id) return;
+  const b=imageCropLocalBounds(item);
+  const outer=[
+    transformLocalMm(item,{x:0,y:0}),
+    transformLocalMm(item,{x:item.width,y:0}),
+    transformLocalMm(item,{x:item.width,y:item.height}),
+    transformLocalMm(item,{x:0,y:item.height}),
+  ];
+  const inner=[
+    transformLocalMm(item,{x:b.x0,y:b.y0}),
+    transformLocalMm(item,{x:b.x1,y:b.y0}),
+    transformLocalMm(item,{x:b.x1,y:b.y1}),
+    transformLocalMm(item,{x:b.x0,y:b.y1}),
+  ];
+  ctx.save();
+  ctx.beginPath();
+  outer.forEach((p,i)=>i===0?ctx.moveTo(mmToPx(p.x),mmToPx(p.y)):ctx.lineTo(mmToPx(p.x),mmToPx(p.y)));
+  ctx.closePath();
+  inner.forEach((p,i)=>i===0?ctx.moveTo(mmToPx(p.x),mmToPx(p.y)):ctx.lineTo(mmToPx(p.x),mmToPx(p.y)));
+  ctx.closePath();
+  ctx.fillStyle='rgba(20,25,32,0.12)';
+  ctx.fill('evenodd');
+  ctx.strokeStyle='#1677d2';
+  ctx.lineWidth=1.5;
+  ctx.setLineDash([5,3]);
+  ctx.beginPath();
+  inner.forEach((p,i)=>i===0?ctx.moveTo(mmToPx(p.x),mmToPx(p.y)):ctx.lineTo(mmToPx(p.x),mmToPx(p.y)));
+  ctx.closePath();
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle='#fff';
+  ctx.strokeStyle='#1677d2';
+  for(const handle of imageCropHandles(item)){
+    const p=transformLocalMm(item,{x:handle.x,y:handle.y});
+    ctx.beginPath();
+    ctx.arc(mmToPx(p.x),mmToPx(p.y),5,0,Math.PI*2);
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function markCropGCodeStale(){
+  if(!window._lastGcode) return;
+  hidePreviewBar();
+  window._lastGcode=null;
+  document.getElementById('gcodeOut').textContent='; Crop changed — generate G-code again to update this preview.';
+  document.getElementById('gcodeStats').textContent='Crop changed. Generate G-code again.';
+}
+
+function syncCanvasTools(){
+  const toolbar=document.getElementById('canvasTools');
+  const item=items.find(i=>i.id===selectedId);
+  toolbar.classList.toggle('visible',!!item);
+  document.querySelector('main').classList.toggle('canvas-tools-visible',!!item);
+  toolbar.querySelectorAll('[data-tool]').forEach(button=>{
+    const mode=button.dataset.tool;
+    const cropAvailable=!!item;
+    button.classList.toggle('active',mode===toolMode);
+    button.disabled=cropEdit!==null || drawingFreehand ||
+      (!item&&mode!=='move') ||
+      (mode==='crop'&&!cropAvailable);
+    if(mode==='crop'){
+      button.title=cropAvailable
+        ? "Crop the selected item's pen paths"
+        : 'Select an item to crop its pen paths';
+    }
+  });
+  document.getElementById('cropActions').classList.toggle('visible',cropEdit!==null);
+  document.getElementById('stageHint').textContent=cropEdit
+    ? 'Drag a handle to resize, drag inside the crop to move, or drag elsewhere on the item to draw a new crop. Click outside the crop to cancel.'
+    : drawingFreehand ? 'Freehand drawing is active. Click and drag on the bed; turn it off before using canvas tools.'
+    : toolMode==='move' ? (item?'Click to select; drag to move.':'Click an item to select it; drag to move.')
+    : toolMode==='resize' ? 'Drag a corner to resize or the top handle to rotate.'
+    : toolMode==='crop' ? 'Drag on the selected item to define the pen paths to keep.'
+    : 'Click to select an item · drag to move it · use Resize or Crop from the toolbar.';
+  document.getElementById('bedCanvas').dataset.tool=toolMode;
+}
+
+function beginCropEdit(item){
+  if(!item) return;
+  const originalRect=item.cropRect?{...item.cropRect}:null;
+  const hasExistingCrop=item.cropRectEnabled===true&&!!item.cropRect;
+  cropEdit={
+    itemId:item.id,
+    originalRect,
+    originalEnabled:item.cropRectEnabled===true,
+    initialDrawPending:!hasExistingCrop,
+  };
+  item.cropRect=item.cropRectEnabled&&item.cropRect
+    ? {...item.cropRect}
+    : {x0:0,y0:0,x1:1,y1:1};
+  item.cropRectEnabled=true;
+  toolMode='crop';
+  syncCanvasTools();
+  syncImageCropControls();
+  draw();
+}
+
+function finishCropEdit(apply){
+  if(!cropEdit) return;
+  const item=items.find(i=>i.id===cropEdit.itemId);
+  if(item){
+    if(apply){
+      item.cropRectEnabled=true;
+      markCropGCodeStale();
+    }else{
+      item.cropRect=cropEdit.originalRect?{...cropEdit.originalRect}:null;
+      item.cropRectEnabled=cropEdit.originalEnabled;
+    }
+  }
+  cropEdit=null;
+  toolMode='move';
+  dragMode=null;
+  dragCropStart=null;
+  dragCropSnapshot=null;
+  dragCropHandle=null;
+  dragCropWasInitial=false;
+  dragPointerOrigin=null;
+  syncCanvasTools();
+  syncImageCropControls();
+  draw();
+}
+
+function setCanvasTool(mode){
+  if(cropEdit) return;
+  if(drawingFreehand){
+    toast('Finish freehand drawing before using canvas tools.');
+    return;
+  }
+  if(mode==='crop'){
+    const item=items.find(i=>i.id===selectedId);
+    if(!item){
+      toast('Select an item before cropping.');
+      return;
+    }
+    beginCropEdit(item);
+    return;
+  }
+  toolMode=mode;
+  syncCanvasTools();
+  draw();
+}
+
+document.querySelectorAll('#canvasTools [data-tool]').forEach(button=>{
+  button.addEventListener('click',()=>setCanvasTool(button.dataset.tool));
+});
+document.getElementById('applyCropBtn').addEventListener('click',()=>finishCropEdit(true));
+document.getElementById('cancelCropBtn').addEventListener('click',()=>finishCropEdit(false));
+
 function addItem(item){
+  if(cropEdit){
+    toast('Apply or cancel the current crop before adding another item.');
+    return;
+  }
   if(!item) return;
   hidePreviewBar();
+  if(isImportedImageItem(item)){
+    item.cropEnabled=false;
+    item.cropStart=1;
+    item.cropEnd=item.paths.length;
+  }
+  item.cropRectEnabled=false;
+  item.cropRect={x0:0,y0:0,x1:1,y1:1};
   // cascade placement near center, offset a bit per existing item count to avoid perfect stacking
   const cascadeStep = 8;
   item.x = clamp(bedW/2 - item.width/2 + (items.length%5)*cascadeStep, 0, Math.max(0,bedW-item.width));
@@ -2448,6 +2975,7 @@ function addItem(item){
   items.push(item);
   selectedId = item.id;
   renderLayerList();
+  syncTransformControls(true);
   draw();
   toast('Added to bed — drag to position it.');
 }
@@ -2578,7 +3106,23 @@ function draw(){
     ctx.lineWidth = (item.id===selectedId)? 1.4 : 1.1;
     ctx.lineJoin='round'; ctx.lineCap='round';
     const xf = makeItemTransformer(item);
-    for(const seg of item.paths){
+    const cropDraft=cropEdit&&cropEdit.itemId===item.id;
+    if(cropDraft){
+      ctx.save();
+      ctx.globalAlpha=0.3;
+      for(const seg of item.paths){
+        ctx.beginPath();
+        seg.forEach((p,i)=>{
+          const wp=xf(p),px=mmToPx(wp.x),py=mmToPx(wp.y);
+          i===0?ctx.moveTo(px,py):ctx.lineTo(px,py);
+        });
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+    const entries=getCroppedPathEntries(item);
+    for(const entry of entries){
+      const seg=entry.path;
       ctx.beginPath();
       let prevWp = null;
       for(let i=0;i<seg.length;i++){
@@ -2590,14 +3134,15 @@ function draw(){
       ctx.stroke();
       totalStrokes++;
     }
+    drawImageCropOverlay(ctx,item);
   }
 
   // selection box + handles
   const sel = items.find(i=>i.id===selectedId);
-  if(sel){
+  if(sel&&!cropEdit){
     const corners = [
       {x:0,y:0},{x:sel.width,y:0},{x:sel.width,y:sel.height},{x:0,y:sel.height}
-    ].map(c=>transformPoint(sel,c));
+    ].map(c=>transformLocalMm(sel,c));
     ctx.strokeStyle='#e8631c';
     ctx.setLineDash([4,3]);
     ctx.lineWidth=1;
@@ -2605,18 +3150,17 @@ function draw(){
     corners.forEach((c,i)=>{ const px=mmToPx(c.x), py=mmToPx(c.y); i===0?ctx.moveTo(px,py):ctx.lineTo(px,py); });
     ctx.closePath(); ctx.stroke();
     ctx.setLineDash([]);
-    ctx.fillStyle='#e8631c';
-    corners.forEach(c=>{
-      ctx.fillRect(mmToPx(c.x)-4, mmToPx(c.y)-4, 8, 8);
-    });
-    // rotate handle
-    const rotHandleLocal = {x:sel.width/2, y:-26/pxPerMm};
-    const rh = transformPoint(sel, rotHandleLocal);
-    const topCenter = transformPoint(sel, {x:sel.width/2, y:0});
-    ctx.strokeStyle='#e8631c'; ctx.lineWidth=1;
-    ctx.beginPath(); ctx.moveTo(mmToPx(topCenter.x), mmToPx(topCenter.y));
-    ctx.lineTo(mmToPx(rh.x), mmToPx(rh.y)); ctx.stroke();
-    ctx.beginPath(); ctx.arc(mmToPx(rh.x), mmToPx(rh.y), 6,0,Math.PI*2); ctx.fillStyle='#fff'; ctx.fill(); ctx.strokeStyle='#e8631c'; ctx.stroke();
+    if(toolMode==='resize'){
+      ctx.fillStyle='#e8631c';
+      corners.forEach(c=>ctx.fillRect(mmToPx(c.x)-4,mmToPx(c.y)-4,8,8));
+      const rotHandleLocal = {x:sel.width/2, y:-26/pxPerMm};
+      const rh = transformLocalMm(sel, rotHandleLocal);
+      const topCenter = transformLocalMm(sel, {x:sel.width/2, y:0});
+      ctx.strokeStyle='#e8631c'; ctx.lineWidth=1;
+      ctx.beginPath(); ctx.moveTo(mmToPx(topCenter.x), mmToPx(topCenter.y));
+      ctx.lineTo(mmToPx(rh.x), mmToPx(rh.y)); ctx.stroke();
+      ctx.beginPath(); ctx.arc(mmToPx(rh.x), mmToPx(rh.y), 6,0,Math.PI*2); ctx.fillStyle='#fff'; ctx.fill(); ctx.strokeStyle='#e8631c'; ctx.stroke();
+    }
   }
 
   // freehand preview
@@ -2634,6 +3178,7 @@ function draw(){
 
 /* ================= POINTER INTERACTION ================= */
 let dragMode=null, dragStart=null, dragItemSnapshot=null;
+let dragCropStart=null, dragCropSnapshot=null, dragCropHandle=null, dragCropWasInitial=false, dragPointerOrigin=null;
 
 function canvasPosToMM(evt){
   const rect = canvas.getBoundingClientRect();
@@ -2652,38 +3197,110 @@ canvas.addEventListener('pointerdown', (e)=>{
     dragMode='freehand';
     return;
   }
-  const sel = items.find(i=>i.id===selectedId);
-  if(sel){
-    // rotate handle hit?
-    const rotHandleLocal = {x:sel.width/2, y:-26/pxPerMm};
-    const rh = transformPoint(sel, rotHandleLocal);
-    if(dist(mm,rh)*pxPerMm < 10){
-      dragMode='rotate'; dragStart=mm; dragItemSnapshot={...sel};
-      canvas.setPointerCapture(e.pointerId);
-      return;
-    }
-    // corner handle hit?
-    const corners=[{x:0,y:0},{x:sel.width,y:0},{x:sel.width,y:sel.height},{x:0,y:sel.height}].map(c=>transformPoint(sel,c));
-    for(const c of corners){
-      if(dist(mm,c)*pxPerMm < 10){
-        dragMode='resize'; dragStart=mm; dragItemSnapshot={...sel};
-        canvas.setPointerCapture(e.pointerId);
-        return;
-      }
-    }
-  }
-  // item body hit (topmost first)
-  for(let i=items.length-1;i>=0;i--){
-    if(items[i].visible && hitTest(items[i], mm)){
-      selectedId = items[i].id;
-      dragMode='move'; dragStart=mm; dragItemSnapshot={...items[i]};
+  if(cropEdit){
+    const item=items.find(i=>i.id===cropEdit.itemId);
+    if(!item){finishCropEdit(false);return;}
+    const local=worldToLocal(item,mm);
+      const insideItem=local.x>=0&&local.x<=item.width&&local.y>=0&&local.y<=item.height;
+      if(!insideItem){
+      finishCropEdit(false);
+      selectedId=null;
+      toolMode='move';
       renderLayerList();
-      canvas.setPointerCapture(e.pointerId);
+      syncTransformControls();
       draw();
       return;
     }
+    dragCropStart=local;
+    dragCropSnapshot={...item.cropRect};
+    dragCropWasInitial=cropEdit.initialDrawPending;
+    dragPointerOrigin={x:e.clientX,y:e.clientY};
+    const bounds=imageCropLocalBounds(item);
+    const insideCrop=local.x>=bounds.x0&&local.x<=bounds.x1&&local.y>=bounds.y0&&local.y<=bounds.y1;
+    const handleHit=!cropEdit.initialDrawPending&&imageCropHandles(item).find(handle=>{
+      return dist(local,{x:handle.x,y:handle.y})*pxPerMm<7;
+    });
+    const cropInteriorMargin=Math.min(
+      local.x-bounds.x0,bounds.x1-local.x,
+      local.y-bounds.y0,bounds.y1-local.y
+    )*pxPerMm;
+    if(handleHit){
+      if(insideCrop&&cropInteriorMargin>5){
+        dragMode='crop-move';
+      }else{
+        dragMode='crop-resize';
+        dragCropHandle=handleHit.name;
+      }
+    }else if(cropEdit.initialDrawPending){
+      dragMode='crop-new-candidate';
+    }else if(insideCrop){
+      dragMode='crop-move';
+    }else{
+      dragMode='crop-outside-candidate';
+    }
+    canvas.setPointerCapture(e.pointerId);
+    return;
   }
-  selectedId=null; renderLayerList(); draw();
+
+  const selectedItem=items.find(item=>item.id===selectedId&&item.visible);
+  if(toolMode==='resize'&&selectedItem){
+    const rotHandle=transformLocalMm(selectedItem,{
+      x:selectedItem.width/2,
+      y:-26/pxPerMm,
+    });
+    if(dist(mm,rotHandle)*pxPerMm<10){
+      dragMode='rotate';
+      dragStart=mm;
+      dragItemSnapshot={...selectedItem};
+    }else{
+      const corners=[
+        {x:0,y:0},
+        {x:selectedItem.width,y:0},
+        {x:selectedItem.width,y:selectedItem.height},
+        {x:0,y:selectedItem.height},
+      ].map(point=>transformLocalMm(selectedItem,point));
+      if(corners.some(corner=>dist(mm,corner)*pxPerMm<10)){
+        dragMode='resize';
+        dragStart=mm;
+        dragItemSnapshot={...selectedItem};
+      }
+    }
+    if(dragMode){
+      dragPointerOrigin={x:e.clientX,y:e.clientY};
+      canvas.setPointerCapture(e.pointerId);
+      return;
+    }
+  }
+
+  const hit=items.slice().reverse().find(item=>item.visible&&hitTest(item,mm));
+  if(!hit){
+    selectedId=null;
+    toolMode='move';
+    renderLayerList();
+    syncTransformControls();
+    draw();
+    return;
+  }
+
+  const selectionChanged=selectedId!==hit.id;
+  if(selectionChanged){
+    selectedId=hit.id;
+    renderLayerList();
+    syncTransformControls(true);
+    syncImageCropControls();
+  }
+  const item=hit;
+  if(toolMode==='move'){
+    dragMode='move';
+    dragStart=mm;
+    dragItemSnapshot={...item};
+    dragPointerOrigin={x:e.clientX,y:e.clientY};
+    canvas.setPointerCapture(e.pointerId);
+    draw();
+    return;
+  }
+
+  draw();
 });
 
 canvas.addEventListener('pointermove', (e)=>{
@@ -2701,9 +3318,18 @@ canvas.addEventListener('pointermove', (e)=>{
   }
   if(!dragMode) return;
   const mm = canvasPosToMM(e);
-  const item = items.find(i=>i.id===selectedId);
+  const item = items.find(i=>i.id===(cropEdit?cropEdit.itemId:selectedId));
   if(!item) return;
-  if(dragMode==='move'){
+  if(dragPointerOrigin&&Math.hypot(e.clientX-dragPointerOrigin.x,e.clientY-dragPointerOrigin.y)<3) return;
+  if(dragMode==='crop-new-candidate'||dragMode==='crop-outside-candidate'){
+    dragMode='crop-draw';
+  }
+  if(dragMode==='crop-draw'||dragMode==='crop-move'||dragMode==='crop-resize'){
+    const local=worldToLocal(item,mm);
+    updateImageCropRect(item,dragMode.replace('crop-',''),dragCropHandle,dragCropStart,local,dragCropSnapshot||{x0:0,y0:0,x1:1,y1:1});
+    if(cropEdit) cropEdit.initialDrawPending=false;
+    syncImageCropControls();
+  } else if(dragMode==='move'){
     item.x = dragItemSnapshot.x + (mm.x-dragStart.x);
     item.y = dragItemSnapshot.y + (mm.y-dragStart.y);
   } else if(dragMode==='resize'){
@@ -2719,6 +3345,7 @@ canvas.addEventListener('pointermove', (e)=>{
     const ang = Math.atan2(mm.y-c.y, mm.x-c.x)*180/Math.PI + 90;
     item.rotation = ang;
   }
+  syncTransformControls();
   draw();
 });
 
@@ -2731,12 +3358,12 @@ canvas.addEventListener('pointerup', (e)=>{
       const local = simplifyPath(freehandPts.map(p=>({x:p.x-minX,y:p.y-minY})), 0.4);
       const item = {id:uid(), type:'freehand', label:'Sketch', paths:[local], unitW:w, unitH:h,
         x:minX, y:minY, width:w, height:h, rotation:0, visible:true, recipe:null};
-      items.push(item); selectedId=item.id; renderLayerList();
+      items.push(item); selectedId=item.id; renderLayerList(); syncTransformControls(true);
       toast('Sketch added.');
     }
     freehandPts=[]; drawingFreehand=false;
     document.getElementById('freehandBtn').textContent='✏️ Draw directly on bed';
-    document.getElementById('stageHint').textContent='drag to move · corner to resize · top handle to rotate';
+    syncCanvasTools();
   }
   if(dragMode==='resize'){
     const item = items.find(i=>i.id===selectedId);
@@ -2745,11 +3372,38 @@ canvas.addEventListener('pointerup', (e)=>{
       catch(err){ console.error('Resize regeneration failed', err); }
     }
   }
+  if(dragMode==='crop-outside-candidate'){
+    finishCropEdit(false);
+    return;
+  }
+  if(dragMode==='crop-new-candidate'){
+    dragMode=null;
+  }
+  if(dragMode==='crop-draw'||dragMode==='crop-move'||dragMode==='crop-resize'){
+    syncImageCropControls();
+  }
   dragMode=null; dragStart=null; dragItemSnapshot=null;
+  dragCropStart=null; dragCropSnapshot=null; dragCropHandle=null; dragPointerOrigin=null;
+  dragCropWasInitial=false;
+  syncTransformControls();
   draw();
 });
 
+canvas.addEventListener('pointercancel', ()=>{
+  if(cropEdit){
+    const item=items.find(i=>i.id===cropEdit.itemId);
+    if(item&&dragCropSnapshot) item.cropRect={...dragCropSnapshot};
+    if(dragCropWasInitial) cropEdit.initialDrawPending=true;
+    if(dragMode==='crop-outside-candidate') finishCropEdit(false);
+    dragMode=null;
+    dragCropStart=null; dragCropSnapshot=null; dragCropHandle=null; dragCropWasInitial=false; dragPointerOrigin=null;
+    syncImageCropControls();
+    draw();
+  }
+});
+
 window.addEventListener('keydown', (e)=>{
+  if(cropEdit) return;
   if((e.key==='Delete'||e.key==='Backspace') && selectedId && document.activeElement.tagName!=='INPUT' && document.activeElement.tagName!=='TEXTAREA'){
     deleteItem(selectedId);
   }
@@ -2758,7 +3412,7 @@ window.addEventListener('keydown', (e)=>{
 /* ================= LAYERS ================= */
 function renderLayerList(){
   const list = document.getElementById('layerList');
-  if(items.length===0){ list.innerHTML = '<div class="empty-hint">Nothing on the bed yet.</div>'; return; }
+  if(items.length===0){ list.innerHTML = '<div class="empty-hint">Nothing on the bed yet.</div>'; syncTransformControls(); syncImageCropControls(); syncCanvasTools(); return; }
   list.innerHTML='';
   for(let i=items.length-1;i>=0;i--){
     const item=items[i];
@@ -2770,21 +3424,35 @@ function renderLayerList(){
       <button data-act="del" title="Delete">✕</button>`;
     row.addEventListener('click',(e)=>{
       const act = e.target.getAttribute('data-act');
+      if(cropEdit){
+        toast('Apply or cancel the current crop before changing layers.');
+        return;
+      }
       if(act==='vis'){ item.visible=!item.visible; draw(); renderLayerList(); return; }
       if(act==='dup'){ duplicateItem(item.id); return; }
       if(act==='del'){ deleteItem(item.id); return; }
-      selectedId=item.id; renderLayerList(); draw();
+      selectedId=item.id; renderLayerList(); syncTransformControls(true); draw();
     });
     list.appendChild(row);
   }
+  syncImageCropControls();
+  syncCanvasTools();
 }
 function deleteItem(id){
+  if(cropEdit){
+    toast('Apply or cancel the current crop before deleting an item.');
+    return;
+  }
   hidePreviewBar();
   items = items.filter(i=>i.id!==id);
   if(selectedId===id) selectedId=null;
   renderLayerList(); draw();
 }
 function duplicateItem(id){
+  if(cropEdit){
+    toast('Apply or cancel the current crop before duplicating an item.');
+    return;
+  }
   const item = items.find(i=>i.id===id);
   if(!item) return;
   const copy = {
@@ -2795,9 +3463,13 @@ function duplicateItem(id){
   };
   copy.x += 10; copy.y += 10;
   items.push(copy); selectedId=copy.id;
-  renderLayerList(); draw();
+  renderLayerList(); syncTransformControls(true); draw();
 }
 document.getElementById('clearAllBtn').addEventListener('click', ()=>{
+  if(cropEdit){
+    toast('Apply or cancel the current crop before clearing the board.');
+    return;
+  }
   if((items.length || window._lastGcode) && !confirm('Clear everything from the bed and the generated G-code?')) return;
   hidePreviewBar();
   items=[]; selectedId=null;
@@ -2808,6 +3480,111 @@ document.getElementById('clearAllBtn').addEventListener('click', ()=>{
 });
 document.getElementById('clearHeaderBtn').addEventListener('click', ()=>{
   document.getElementById('clearAllBtn').click();
+});
+
+document.querySelectorAll('#transformAnchorGrid button').forEach(button=>{
+  button.addEventListener('click', ()=>{
+    transformAnchor=button.dataset.anchor;
+    syncTransformControls();
+  });
+});
+
+document.getElementById('transformMoveX').addEventListener('input', e=>{
+  if(cropEdit) return;
+  const item=items.find(i=>i.id===selectedId);
+  if(!item) return;
+  const x=parseFloat(e.target.value), y=selectedItemAnchor(item).y;
+  if(Number.isFinite(x)){
+    moveItemAtAnchor(item,x,y);
+    syncTransformControls(false,'transformMoveX');
+    draw();
+  }
+});
+document.getElementById('transformMoveY').addEventListener('input', e=>{
+  if(cropEdit) return;
+  const item=items.find(i=>i.id===selectedId);
+  if(!item) return;
+  const y=parseFloat(e.target.value), x=selectedItemAnchor(item).x;
+  if(Number.isFinite(y)){
+    moveItemAtAnchor(item,x,y);
+    syncTransformControls(false,'transformMoveY');
+    draw();
+  }
+});
+
+document.getElementById('transformWidth').addEventListener('input', e=>{
+  if(cropEdit) return;
+  const item=items.find(i=>i.id===selectedId);
+  const width=parseFloat(e.target.value);
+  if(!item||!Number.isFinite(width)||width<=0) return;
+  const keepAspect=document.getElementById('transformKeepAspect').checked;
+  const height=keepAspect ? width*(item.height/item.width) : parseFloat(document.getElementById('transformHeight').value);
+  resizeItemAtAnchor(item,width,Number.isFinite(height)&&height>0?height:item.height);
+  syncTransformControls(false,'transformWidth');
+  scheduleTransformRegeneration(item);
+  draw();
+});
+
+document.getElementById('transformHeight').addEventListener('input', e=>{
+  if(cropEdit) return;
+  const item=items.find(i=>i.id===selectedId);
+  const height=parseFloat(e.target.value);
+  if(!item||!Number.isFinite(height)||height<=0) return;
+  const keepAspect=document.getElementById('transformKeepAspect').checked;
+  const width=keepAspect ? height*(item.width/item.height) : parseFloat(document.getElementById('transformWidth').value);
+  resizeItemAtAnchor(item,Number.isFinite(width)&&width>0?width:item.width,height);
+  syncTransformControls(false,'transformHeight');
+  scheduleTransformRegeneration(item);
+  draw();
+});
+
+document.getElementById('transformRatio').addEventListener('input', e=>{
+  if(cropEdit) return;
+  const item=items.find(i=>i.id===selectedId);
+  const ratio=parseFloat(e.target.value);
+  if(!item||!Number.isFinite(ratio)||ratio<=0) return;
+  resizeItemAtAnchor(item,transformBaseW*ratio/100,transformBaseH*ratio/100);
+  syncTransformControls(false,'transformRatio');
+  scheduleTransformRegeneration(item);
+  draw();
+});
+
+['transformMoveX','transformMoveY','transformWidth','transformHeight','transformRatio'].forEach(id=>{
+  document.getElementById(id).addEventListener('change', ()=>{
+    syncTransformControls();
+  });
+});
+
+document.getElementById('imageCropEnabled').addEventListener('change', e=>{
+  if(cropEdit) return;
+  const item=items.find(i=>i.id===selectedId);
+  if(!item||!isImportedImageItem(item)) return;
+  item.cropEnabled=e.target.checked;
+  markCropGCodeStale();
+  syncImageCropControls();
+  draw();
+});
+document.getElementById('imageCropStart').addEventListener('input', e=>{
+  const item=items.find(i=>i.id===selectedId);
+  if(!item||!isImportedImageItem(item)) return;
+  item.cropStart=e.target.value===''?NaN:Number(e.target.value);
+  markCropGCodeStale();
+  syncImageCropControls('imageCropStart');
+  draw();
+});
+document.getElementById('imageCropEnd').addEventListener('input', e=>{
+  const item=items.find(i=>i.id===selectedId);
+  if(!item||!isImportedImageItem(item)) return;
+  item.cropEnd=e.target.value===''?NaN:Number(e.target.value);
+  markCropGCodeStale();
+  syncImageCropControls('imageCropEnd');
+  draw();
+});
+['imageCropStart','imageCropEnd'].forEach(id=>{
+  document.getElementById(id).addEventListener('change', ()=>{
+    syncImageCropControls();
+    draw();
+  });
 });
 
 /* ================= TABS ================= */
@@ -2938,10 +3715,16 @@ document.getElementById('addShapeBtn').addEventListener('click', ()=>{
   }
 });
 document.getElementById('freehandBtn').addEventListener('click', ()=>{
+  if(cropEdit){
+    toast('Apply or cancel the current crop before drawing a new item.');
+    return;
+  }
   drawingFreehand = !drawingFreehand;
   selectedId=null;
+  toolMode='move';
+  syncImageCropControls();
+  syncCanvasTools();
   document.getElementById('freehandBtn').textContent = drawingFreehand? '✓ Drawing — sketch on the bed now' : '✏️ Draw directly on bed';
-  document.getElementById('stageHint').textContent = drawingFreehand? 'click and drag on the bed to sketch a stroke' : 'drag to move · corner to resize · top handle to rotate';
   draw();
 });
 
@@ -3517,7 +4300,7 @@ function loadPrefs(){
   }
 
   if(data.pen && typeof data.pen==='object'){
-    const numKeys=['zDraw','zLift','drawFeed','travelFeed','zFeed','settleMs','homePauseSec'];
+    const numKeys=['zDraw','zLift','drawFeed','travelFeed','zFeed','settleMs','homePauseSec','motionTimeFactor'];
     const boolKeys=['home','homePause','motorsOff','mirrorX','mirrorY','useArcs'];
     numKeys.forEach(k=>{ if(typeof data.pen[k]==='number' && isFinite(data.pen[k])) pen[k]=data.pen[k]; });
     boolKeys.forEach(k=>{ if(typeof data.pen[k]==='boolean') pen[k]=data.pen[k]; });
@@ -3529,6 +4312,7 @@ function loadPrefs(){
     document.getElementById('travelFeed').value=pen.travelFeed;
     document.getElementById('zFeed').value=pen.zFeed;
     document.getElementById('settleMs').value=pen.settleMs;
+    document.getElementById('motionTimeFactor').value=pen.motionTimeFactor;
     document.getElementById('homePauseSec').value=pen.homePauseSec;
     document.getElementById('toolOffsetX').value=pen.toolOffsetX;
     document.getElementById('toolOffsetY').value=pen.toolOffsetY;
@@ -3549,6 +4333,7 @@ function bindNum(id, key){
 }
 bindNum('zDraw','zDraw'); bindNum('zLift','zLift'); bindNum('drawFeed','drawFeed');
 bindNum('travelFeed','travelFeed'); bindNum('zFeed','zFeed'); bindNum('settleMs','settleMs');
+bindNum('motionTimeFactor','motionTimeFactor');
 // Tool offsets change the reachable-area overlay, so redraw the bed live.
 function bindToolOffset(id, key){
   document.getElementById(id).addEventListener('input', e=>{
@@ -3627,7 +4412,7 @@ function applyLoadedProfile(data){
   }
 
   if(data.pen && typeof data.pen==='object'){
-    const numKeys = ['zDraw','zLift','drawFeed','travelFeed','zFeed','settleMs','homePauseSec'];
+    const numKeys = ['zDraw','zLift','drawFeed','travelFeed','zFeed','settleMs','homePauseSec','motionTimeFactor'];
     const boolKeys = ['home','homePause','motorsOff','mirrorX','mirrorY','useArcs'];
     numKeys.forEach(k=>{ if(typeof data.pen[k]==='number' && isFinite(data.pen[k])) pen[k]=data.pen[k]; });
     boolKeys.forEach(k=>{ if(typeof data.pen[k]==='boolean') pen[k]=data.pen[k]; });
@@ -3641,6 +4426,7 @@ function applyLoadedProfile(data){
     document.getElementById('travelFeed').value = pen.travelFeed;
     document.getElementById('zFeed').value = pen.zFeed;
     document.getElementById('settleMs').value = pen.settleMs;
+    document.getElementById('motionTimeFactor').value = pen.motionTimeFactor;
     document.getElementById('toolOffsetX').value = pen.toolOffsetX;
     document.getElementById('toolOffsetY').value = pen.toolOffsetY;
     document.getElementById('homeCheck').checked = pen.home;
@@ -3806,7 +4592,28 @@ function generateGCode(){
   if(pen.home && pen.homePause) lines.push(`G4 S${Math.max(1,Math.round(pen.homePauseSec||30))} ; dwell — clip the pen holder on now, then the printer will continue automatically`);
   lines.push(`G1 Z${fmt(pen.zLift)} F${pen.zFeed}`);
   if(settleMs>0) lines.push(`G4 P${settleMs}`);
-  let totalLen=0, strokeCount=0;
+  let totalLen=0, strokeCount=0, motionSeconds=0, dwellSeconds=0;
+  let currentZ=0, currentXY={x:0,y:0};
+  const timeFactor=Number.isFinite(pen.motionTimeFactor)&&pen.motionTimeFactor>0
+    ? pen.motionTimeFactor/100
+    : 1.5;
+  function addMotionTime(distance,feed){
+    if(distance<=0) return;
+    if(!Number.isFinite(feed)||feed<=0){
+      motionSeconds=Infinity;
+      return;
+    }
+    motionSeconds+=distance/feed*60;
+  }
+  function addSettleDwell(){
+    if(settleMs>0) dwellSeconds+=settleMs/1000;
+  }
+  if(pen.home&&pen.homePause){
+    dwellSeconds+=Math.max(1,Math.round(pen.homePauseSec||30));
+  }
+  addMotionTime(Math.abs(pen.zLift-currentZ),pen.zFeed);
+  addSettleDwell();
+  currentZ=pen.zLift;
   const useArcs = !!pen.useArcs;
   // Emits the pen-down moves for one stroke, substituting G2/G3 arcs where
   // the path clearly follows a circle and G1 everywhere else.
@@ -3818,22 +4625,35 @@ function generateGCode(){
         if(fit){
           lines.push(`${fit.g} X${fmt(fit.x)} Y${fmt(fit.y)} R${fmt(fit.r)} F${pen.drawFeed}`);
           totalLen += fit.length;
+          addMotionTime(fit.length,pen.drawFeed);
           i = fit.endIdx;
           continue;
         }
       }
       const p=pts[i+1];
       lines.push(`G1 X${fmt(p.x)} Y${fmt(p.y)} F${pen.drawFeed}`);
-      totalLen += dist(pts[i], p);
+      const segmentLength=dist(pts[i], p);
+      totalLen += segmentLength;
+      addMotionTime(segmentLength,pen.drawFeed);
       i++;
     }
   }
   const visibleItems = items.filter(i=>i.visible);
   for(const item of visibleItems){
-    if(!item.paths.length) continue;
+    const paths=getGenerationPaths(item);
+    if(!paths.length) continue;
     const xf = makeItemTransformer(item);
     lines.push(`; --- ${item.label} ---`);
-    for(const seg of item.paths){
+    const crop=getImageCropRange(item);
+    if(crop.enabled){
+      lines.push(`; Cropped image strokes ${crop.start}-${crop.end} of ${crop.count} (inclusive, complete strokes)`);
+    }
+    if(item.cropRectEnabled===true){
+      const b=imageCropLocalBounds(item);
+      const cropKind=isImportedImageItem(item)?'image-local mm':'item-local mm';
+      lines.push(`; Visual crop (${cropKind}): X${fmt(b.x0)}-${fmt(b.x1)} Y${fmt(b.y0)}-${fmt(b.y1)}`);
+    }
+    for(const seg of paths){
       if(seg.length<2) continue;
       const pts = seg.map(p=>{
         const wp = xf(p);
@@ -3841,20 +4661,47 @@ function generateGCode(){
         return sanitizePt(toMachine(wp));
       }).filter(Boolean);
       if(pts.length<2) continue; // whole stroke became degenerate, skip it rather than write a broken line
+      addMotionTime(dist(currentXY,pts[0]),pen.travelFeed);
       lines.push(`G0 X${fmt(pts[0].x)} Y${fmt(pts[0].y)} F${pen.travelFeed}`);
+      addMotionTime(Math.abs(pen.zDraw-currentZ),pen.zFeed);
       lines.push(`G1 Z${fmt(pen.zDraw)} F${pen.zFeed}`);
+      currentZ=pen.zDraw;
       if(settleMs>0) lines.push(`G4 P${settleMs}`);
+      addSettleDwell();
       emitPathMoves(pts);
+      currentXY=pts[pts.length-1];
+      addMotionTime(Math.abs(pen.zLift-currentZ),pen.zFeed);
       lines.push(`G1 Z${fmt(pen.zLift)} F${pen.zFeed}`);
       if(settleMs>0) lines.push(`G4 P${settleMs}`);
+      addSettleDwell();
+      currentZ=pen.zLift;
       strokeCount++;
     }
   }
+  addMotionTime(Math.abs(pen.zLift+10-currentZ),pen.zFeed);
   lines.push(`G1 Z${fmt(pen.zLift+10)} F${pen.zFeed}`);
+  currentZ=pen.zLift+10;
+  addMotionTime(dist(currentXY,{x:0,y:0}),pen.travelFeed);
   lines.push(`G0 X0 Y0 F${pen.travelFeed}`);
   if(pen.motorsOff) lines.push('M84 ; disable motors');
-  const drawMinutes = totalLen/pen.drawFeed;
-  return {text:lines.join('\n'), totalLen, strokeCount, drawMinutes, droppedCount, lineCount:lines.length};
+  const estimateSeconds=motionSeconds*timeFactor+dwellSeconds;
+  const drawMinutes=estimateSeconds/60;
+  return {
+    text:lines.join('\n'), totalLen, strokeCount, drawMinutes, estimateSeconds,
+    motionSeconds, adjustedMotionSeconds:motionSeconds*timeFactor, dwellSeconds,
+    droppedCount, lineCount:lines.length,
+  };
+}
+
+function formatEstimateDuration(seconds){
+  if(!Number.isFinite(seconds)||seconds<0) return 'unavailable';
+  const totalSeconds=Math.ceil(seconds);
+  const hours=Math.floor(totalSeconds/3600);
+  const minutes=Math.floor((totalSeconds%3600)/60);
+  const remainingSeconds=totalSeconds%60;
+  if(hours) return `${hours}h ${minutes}m`;
+  if(minutes) return `${minutes} min`;
+  return `${remainingSeconds} sec`;
 }
 
 // Counts points across visible items without building any G-code, so the
@@ -3863,7 +4710,7 @@ function countVisiblePoints(){
   let n=0;
   for(const item of items){
     if(!item.visible) continue;
-    for(const seg of item.paths) n += seg.length;
+    for(const seg of getGenerationPaths(item)) n += seg.length;
   }
   return n;
 }
@@ -3883,7 +4730,7 @@ function validateNozzleReach(){
   for(const item of items){
     if(!item.visible) continue;
     const xf = makeItemTransformer(item);
-    for(const seg of item.paths){
+    for(const seg of getGenerationPaths(item)){
       for(const p of seg){
         const wp = xf(p);
         if(!isFinitePt(wp)) continue; // broken points are reported separately
@@ -3910,7 +4757,19 @@ const POINT_COUNT_WARN = 120000;  // ask for confirmation above this
 
 document.getElementById('generateBtn').addEventListener('click', ()=>{
   hidePreviewBar();
+  if(cropEdit){
+    toast('Apply or cancel the current crop before generating G-code.');
+    return;
+  }
   if(items.filter(i=>i.visible).length===0){ toast('Add something to the bed first.'); return; }
+  const cropIssue=activeImageCropIssue();
+  if(cropIssue){
+    window._lastGcode=null;
+    document.getElementById('gcodeOut').textContent='; G-code not generated — fix the image stroke range, then generate again.';
+    document.getElementById('gcodeStats').innerHTML=`<span style="color:var(--danger)">${cropIssue}</span>`;
+    toast(cropIssue);
+    return;
+  }
   // Block unsafe files up front: if the pen→nozzle conversion would push the
   // nozzle outside the printer's coordinate range, the drawing exceeds the
   // drawable area — report it instead of clamping/distorting the paths.
@@ -3953,7 +4812,7 @@ document.getElementById('generateBtn').addEventListener('click', ()=>{
       }
       document.getElementById('gcodeStats').innerHTML =
         `Strokes: <b>${result.strokeCount}</b> · Ink path: <b>${(result.totalLen/1000).toFixed(2)}m</b><br>`+
-        `Est. draw time: <b>~${Math.max(1,Math.round(result.drawMinutes))} min</b> · Lines: <b>${result.lineCount.toLocaleString()}</b>`+
+        `Est. total time: <b>~${formatEstimateDuration(result.estimateSeconds)}</b> · Lines: <b>${result.lineCount.toLocaleString()}</b>`+
         (result.droppedCount? `<br><span style="color:var(--danger)">${result.droppedCount} broken points were skipped.</span>`:'');
       window._lastGcode = result.text;
     } catch(err){
